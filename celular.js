@@ -609,8 +609,9 @@ $('ferramentas').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-f]');
   if (!b) return;
   const f = b.dataset.f;
-  if (f === 'ler') { if (!st.lendoTudo) usarLeitura(!st.lendo); return; }
+  if (f === 'ler') { fecharPincel(); if (!st.lendoTudo) usarLeitura(!st.lendo); return; }
   if (st.lendo) return;
+  if (f === 'pincel') { alternarPincel(); return; }
   if (usaFolha()) {
     const ed = $('texto-cena');
     ed.focus();
@@ -629,8 +630,73 @@ $('ferramentas').addEventListener('click', (e) => {
     else if (f === 'refazer') { t.focus(); document.execCommand('redo'); }
   }
 });
+/* ---------- a gaveta do pincel: cor, marca-texto, sublinhado e estilo ---------- */
+
+const MT_AMOSTRA = { ouro: '#cfa64e', sangue: '#d9534f', musgo: '#7fa37a', ardosia: '#5b9bd5', lilas: '#a27ae0' };
+const ESTILOS_CEL = [['texto', 'Texto'], ['pensamento', 'Pensamento'], ['memoria', 'Memória da Diana'], ['fio', 'Pelo fio'], ['rito', 'Canto e rito'], ['carta', 'Carta'], ['inscricao', 'Inscrição'], ['epigrafe', 'Epígrafe'], ['centro', 'Centrado']];
+let estadoFolha = {};
+
+function fecharPincel() { $('gaveta-pincel').hidden = true; document.querySelector('[data-f="pincel"]').classList.remove('ativo'); }
+
+// No texto simples não há folha: põe as etiquetas à volta da seleção.
+function pincelNoSimples(tipo, v) {
+  const P = window.Folha && Folha.paleta;
+  if (!P || !v) return;
+  if (tipo === 'cor') { const c = P.cores.find((x) => x[0] === v); if (c) inserirNoSimples(`<span class="cor-${c[0]}" style="color:${c[2]}">`, '</span>'); }
+  else if (tipo === 'mt') inserirNoSimples(`<mark class="mt-${v}">`, '</mark>');
+  else if (tipo === 'sub') inserirNoSimples(v === 'reto' ? '<u>' : `<u class="${v}">`, '</u>');
+}
+
+function usarPincel(tipo, v) {
+  if (usaFolha()) {
+    const ed = $('texto-cena');
+    ed.focus({ preventScroll: true });
+    if (tipo === 'estilo') Folha.estilo(v);
+    else Folha.pintar(tipo, v);
+  } else if (tipo !== 'estilo') pincelNoSimples(tipo, v);
+  desenharPincel();
+}
+
+function desenharPincel() {
+  const g = $('gaveta-pincel');
+  if (g.hidden || !window.Folha) return;
+  const P = Folha.paleta;
+  const d = estadoFolha;
+  g.replaceChildren();
+  const titulo = (t) => el('h4', {}, t);
+  const fila = (...filhos) => el('div', { class: 'fila' }, ...filhos);
+  const bot = (cls, rotulo, fn, estilo) => {
+    const b = el('button', { class: cls, 'aria-label': rotulo, title: rotulo });
+    if (estilo) b.style.background = estilo;
+    b.addEventListener('click', fn);
+    return b;
+  };
+  g.append(
+    titulo('Cor do texto'),
+    fila(...P.cores.map(([v, nome, hex]) => bot('amostra' + (d.cor === v ? ' ativo' : ''), nome, () => usarPincel('cor', v), hex)), bot('amostra nada', 'Sem cor', () => usarPincel('cor', null))),
+    titulo('Marca-texto'),
+    fila(...P.marcaTexto.map(([v, nome]) => bot('amostra' + (d.mt === v ? ' ativo' : ''), nome, () => usarPincel('mt', v), MT_AMOSTRA[v])), bot('amostra nada', 'Sem marca-texto', () => usarPincel('mt', null))),
+    titulo('Sublinhado'),
+    fila(...P.sublinhados.map(([v, nome]) => { const b = bot('chip' + (d.sub === v ? ' ativo' : ''), nome, () => usarPincel('sub', v)); b.append(el('u', { class: v === 'reto' ? '' : v }, nome)); return b; }), (() => { const b = bot('chip', 'Sem sublinhado', () => usarPincel('sub', null)); b.textContent = 'Sem sublinhado'; return b; })()),
+  );
+  for (const b of g.querySelectorAll('.amostra.nada')) b.textContent = '⊘';
+  if (usaFolha()) {
+    g.append(titulo('Parágrafo'), fila(...ESTILOS_CEL.map(([v, nome]) => { const b = bot('chip' + (d.estilo === v ? ' ativo' : ''), nome, () => usarPincel('estilo', v)); b.textContent = nome; return b; })));
+  }
+}
+
+function alternarPincel() {
+  const g = $('gaveta-pincel');
+  g.hidden = !g.hidden;
+  document.querySelector('[data-f="pincel"]').classList.toggle('ativo', !g.hidden);
+  desenharPincel();
+}
+$('gaveta-pincel').addEventListener('pointerdown', (e) => { if (e.target.closest('button')) e.preventDefault(); });
+
 window.addEventListener('folha:estado', (e) => {
   const d = e.detail;
+  estadoFolha = d;
+  if (!$('gaveta-pincel').hidden) desenharPincel();
   document.querySelector('[data-f="b"]').classList.toggle('ativo', !!d.b);
   document.querySelector('[data-f="i"]').classList.toggle('ativo', !!d.i);
 });

@@ -102,12 +102,14 @@
   function cores(s) {
     return s
       .replace(/&lt;span style=&quot;color:\s*(#[0-9a-fA-F]{3,8}|[a-z]+)\s*;?&quot;&gt;/g, '<span class="cor" data-cor="$1">')
+      .replace(/&lt;span class=&quot;(cor[\w-]*)&quot; style=&quot;color:\s*(#[0-9a-fA-F]{3,8}|[a-z]+)\s*;?&quot;&gt;/g, '<span class="cor $1" data-cor="$2">')
       .replace(/&lt;\/span&gt;/g, '</span>');
   }
   // Etiquetas que a folha escreve (sublinhado, riscado, versalete) passam para o modo leitura.
   function etiquetas(s) {
     return s
       .replace(/&lt;(\/?)(u|s|del|mark)&gt;/g, '<$1$2>')
+      .replace(/&lt;(u|mark) class=&quot;([\w -]+)&quot;&gt;/g, '<$1 class="$2">')
       .replace(/&lt;span class=&quot;vs&quot;&gt;/g, '<span class="vs">')
       .replace(/~~(?!\s)(.+?)~~/g, '<s>$1</s>')
       .replace(/==(?!\s)(.+?)==/g, '<mark>$1</mark>');

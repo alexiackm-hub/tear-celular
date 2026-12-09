@@ -211,3 +211,19 @@ textarea { background: #0c0a0fcc; border: 1px solid var(--linha); border-radius:
 .nota-corpo img.embutida { width: 100%; border-radius: 6px; margin: 10px 0; box-shadow: 0 12px 30px #000a; border: 1px solid var(--linha); }
 .visor { position: fixed; inset: 0; z-index: 80; background: #000e; display: flex; align-items: center; justify-content: center; padding: 16px; }
 .visor img { max-width: 100%; max-height: 100%; border-radius: 4px; box-shadow: 0 0 60px #a27ae033; }
+
+/* v1.12 · cor, marca-texto, sublinhado e estilo do parágrafo */
+.ferramentas button.pincel { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
+.ferramentas button.pincel .barra { width: 18px; height: 3px; border-radius: 2px; background: linear-gradient(90deg, #b8322a, #c9a227, #6f9150, #5f7f9f); }
+.gaveta-pincel { position: fixed; left: 0; right: 0; bottom: calc(56px + var(--fundo-seg)); z-index: 45; max-height: 55vh; overflow-y: auto; padding: 12px 14px 14px; background: linear-gradient(180deg, #1d1726, #141119); border-top: 1px solid #a27ae066; box-shadow: 0 -14px 34px #000a; animation: sobe .2s ease-out; }
+.gaveta-pincel[hidden] { display: none; }
+.gaveta-pincel h4 { margin: 10px 2px 6px; font-family: var(--f-mono, monospace); font-weight: 400; font-size: 10px; letter-spacing: .16em; text-transform: uppercase; color: var(--cinza); }
+.gaveta-pincel h4:first-child { margin-top: 0; }
+.gaveta-pincel .fila { display: flex; flex-wrap: wrap; gap: 8px; }
+.gaveta-pincel .amostra { width: 38px; height: 38px; border-radius: 50%; border: 2px solid #ffffff22; padding: 0; }
+.gaveta-pincel .amostra.ativo { border-color: var(--sal); box-shadow: 0 0 0 2px var(--purpura); }
+.gaveta-pincel .amostra.nada { background: none; color: var(--cinza); font-size: 18px; }
+.gaveta-pincel .chip { padding: 8px 12px; border-radius: 18px; border: 1px solid var(--linha); background: #1a1521; color: var(--sal); font-family: var(--f-texto, serif); font-size: 15px; }
+.gaveta-pincel .chip.ativo { border-color: var(--purpura); background: #2a1f3a; }
+.gaveta-pincel .chip u.onda { text-decoration: underline wavy #d9534f; }
+.gaveta-pincel .chip u.ponto { text-decoration: underline dotted #5b9bd5; text-decoration-thickness: 2px; }

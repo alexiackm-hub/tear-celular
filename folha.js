@@ -17,7 +17,7 @@
 
   const B = 1, I = 2, S = 4, U = 8, VS = 16, HL = 32, NOTA = 64, TAG = 128;
   const CLASSES = [[B, 'b'], [I, 'i'], [S, 's'], [U, 'u'], [VS, 'vs'], [HL, 'hl'], [NOTA, 'nota'], [TAG, 'tag']];
-  const ESTILOS = ['epigrafe', 'carta', 'pensamento'];
+  const ESTILOS = ['epigrafe', 'carta', 'pensamento', 'memoria', 'fio', 'rito', 'inscricao'];
   const ALINHAMENTOS = ['esquerda', 'centro', 'direita', 'justo'];
   const RECUOS = ['r1', 'r2', 'r3'];
   const QUEBRA = /^\s*((\*\s*){1,3}|-{3,}|[✱⁂❦](\s*[✱⁂❦])*)\s*$/;
@@ -40,10 +40,17 @@
     const mk = new Uint8Array(n);
     const fl = new Uint16Array(n);
     const cor = new Array(n);
+    const ext = new Array(n); // classes de cor, marca-texto e sublinhado (cor-sangue, mt-ouro, onda…)
     const livre = new Uint8Array(n); // 1 = ainda pode ter marcas Markdown
     livre.fill(1);
     const pares = [];
-    const aplicar = (de, ate, bit, c) => { for (let k = de; k < ate; k++) { fl[k] |= bit; if (c) cor[k] = c; } };
+    const aplicar = (de, ate, bit, c, x) => {
+      for (let k = de; k < ate; k++) {
+        fl[k] |= bit;
+        if (c) cor[k] = c;
+        if (x) ext[k] = ext[k] ? ext[k] + ' ' + x : x;
+      }
+    };
 
     // notas do Obsidian %%…%%
     for (const m of s.matchAll(/%%([\s\S]*?)%%/g)) {
@@ -73,12 +80,14 @@
         for (let k = a; k < f; k++) mk[k] = 1;
         let bit = TAGS[nome] || 0;
         let c = null;
+        const mcl = /class="([^"]*)"/.exec(ab.attr);
+        let x = mcl ? mcl[1].split(/\s+/).filter((q) => q && q !== 'vs' && /^[\w-]+$/.test(q)).join(' ') : '';
         if (nome === 'span') {
           if (/class="[^"]*\bvs\b/.test(ab.attr)) bit = VS;
           const mc = /color:\s*([^;"]+)/.exec(ab.attr);
           if (mc) c = mc[1].trim();
         }
-        aplicar(ab.a1, a, bit, c);
+        aplicar(ab.a1, a, bit, c, x);
         pares.push({ chave: nome + (ab.attr ? ' ' + ab.attr : ''), a0: ab.a0, a1: ab.a1, f0: a, f1: f });
       }
     }
@@ -117,7 +126,7 @@
         } else if (!aberto && f.abre) aberto = f;
       }
     }
-    return { mk, fl, cor, pares };
+    return { mk, fl, cor, ext, pares };
   }
 
   // Um parágrafo: o que abre (### , > , <p class>), o miolo e o que fecha.
@@ -194,9 +203,10 @@
       blk.pares = r.pares;
       blk.mk = r.mk;
       blk.fl = r.fl;
+      blk.ext = r.ext;
       let k = 0;
       while (k < b.miolo.length) {
-        const chave = (x) => (r.mk[x] ? 'm' : r.fl[x] + '|' + (r.cor[x] || ''));
+        const chave = (x) => (r.mk[x] ? 'm' : r.fl[x] + '|' + (r.cor[x] || '') + '|' + (r.ext[x] || ''));
         const c0 = chave(k);
         let j = k + 1;
         while (j < b.miolo.length && chave(j) === c0) j++;
@@ -204,7 +214,7 @@
         if (r.mk[k]) h += `<span class="m" data-o="${b.ini + k}">${pedaco}</span>`;
         else {
           const f = r.fl[k];
-          const cl = CLASSES.filter(([bit]) => f & bit).map(([, c]) => c).join(' ');
+          const cl = [...CLASSES.filter(([bit]) => f & bit).map(([, c]) => c), ...(r.ext[k] ? [r.ext[k]] : [])].join(' ');
           const st = r.cor[k] ? ` data-cor="${esc(r.cor[k]).replace(/"/g, '')}"` : '';
           h += `<span data-o="${b.ini + k}"${cl ? ` class="${cl}"` : ''}${st}>${pedaco}</span>`;
         }
@@ -215,8 +225,8 @@
     if (!b.miolo) h += '<br>';
     d.innerHTML = h;
     for (const c of d.querySelectorAll('[data-cor]')) c.style.color = c.dataset.cor;
-    if (!b.pares) { blk.pares = []; blk.mk = new Uint8Array(0); blk.fl = new Uint16Array(0); }
-    if (b.tipo === 'quebra') { blk.pares = []; blk.mk = new Uint8Array(b.miolo.length); blk.fl = new Uint16Array(b.miolo.length); }
+    if (!b.miolo) { blk.pares = []; blk.mk = new Uint8Array(0); blk.fl = new Uint16Array(0); blk.ext = []; }
+    if (b.tipo === 'quebra') { blk.pares = []; blk.mk = new Uint8Array(b.miolo.length); blk.fl = new Uint16Array(b.miolo.length); blk.ext = []; }
     d.blk = blk;
     return d;
   }
@@ -488,7 +498,7 @@
     const estilo = estiloDe(inf);
     let estiloNovo = estilo;
     let classesNovas = inf.classes;
-    if (quebra === '\n\n' && (estilo === 'titulo' || estilo === 'epigrafe' || inf.tipo === 'quebra')) { estiloNovo = 'texto'; classesNovas = []; }
+    if (quebra === '\n\n' && (estilo === 'titulo' || estilo === 'epigrafe' || estilo === 'inscricao' || inf.tipo === 'quebra')) { estiloNovo = 'texto'; classesNovas = []; }
     const esqBloco = limpar(inf.tipo === 'quebra' ? esq : montar(estilo, inf.classes, esq), 0).t;
     const prefixoDir = montar(estiloNovo, classesNovas, '');
     const dirCompleto = montar(estiloNovo, classesNovas, dir);
@@ -584,6 +594,8 @@
   function alternar(nome) {
     const m = MARCAS[nome];
     const { a, b } = atual();
+    // o sublinhado tem variantes (<u class="onda">…): passa pelo pincel, que as conhece
+    if (nome === 'u' && a !== b) return pintar('sub', 'reto', { alternar: true });
     if (a === b) {
       pendente = pendente && pendente.includes(nome) ? pendente.filter((x) => x !== nome) : [...(pendente || []), nome];
       if (!pendente.length) pendente = null;
@@ -635,7 +647,19 @@
         } else {
           while (s0 > inf.ini && /\s/.test(t[s0 - 1]) && !blk.mk[s0 - 1 - inf.ini]) s0--;
           while (s1 < inf.fim && /\s/.test(t[s1]) && !blk.mk[s1 - inf.ini]) s1++;
-          t = t.slice(0, s0) + m.fecha + t.slice(s0, s1) + m.abre + t.slice(s1);
+          // marca que abre logo antes ou fecha logo depois do trecho: tira-se, em vez de fechar e reabrir
+          const soMarcas = (x, y) => { for (let q = x; q < y; q++) if (!blk.mk[q]) return false; return true; };
+          const l0 = s0 - inf.ini, l1 = s1 - inf.ini;
+          const pa = (blk.pares || []).find((p) => p.chave === m.chave && p.a1 <= l0 && p.f0 >= l1 && soMarcas(p.a1, l0));
+          const pf = pa && pa.f0 >= l1 && soMarcas(l1, pa.f0) ? pa : null;
+          const I = inf.ini;
+          if (pa && pf) t = t.slice(0, I + pa.a0) + t.slice(I + pa.a1, I + pf.f0) + t.slice(I + pf.f1);
+          else if (pa) t = t.slice(0, I + pa.a0) + t.slice(I + pa.a1, s1) + m.abre + t.slice(s1);
+          else {
+            const pz = (blk.pares || []).find((p) => p.chave === m.chave && p.a1 <= l0 && p.f0 >= l1 && soMarcas(l1, p.f0));
+            if (pz) t = t.slice(0, s0) + m.fecha + t.slice(s0, I + pz.f0) + t.slice(I + pz.f1);
+            else t = t.slice(0, s0) + m.fecha + t.slice(s0, s1) + m.abre + t.slice(s1);
+          }
         }
       }
       t = limpar(t, 0).t;
@@ -674,6 +698,163 @@
       conta++;
     }
     return valor.length;
+  }
+
+  /* ---------- cores, marca-texto e sublinhados ---------- */
+
+  // A paleta do livro ("O mundo pelas imagens"): nome da classe, nome, cor.
+  const CORES = [
+    ['ardosia', 'Azul-ardósia', '#5f7f9f'],
+    ['ambar', 'Âmbar de chama', '#d08a2e'],
+    ['musgo', 'Verde-musgo', '#6f9150'],
+    ['sangue', 'Vermelho-sangue', '#b8322a'],
+    ['ouro', 'Ouro da Ordem', '#c9a227'],
+    ['prata', 'Prata da lua', '#9fb0c4'],
+  ];
+  const MARCA_TEXTO = [
+    ['ouro', 'Ouro'],
+    ['sangue', 'Sangue'],
+    ['musgo', 'Musgo'],
+    ['ardosia', 'Ardósia'],
+    ['lilas', 'Lilás'],
+  ];
+  const SUBLINHADOS = [
+    ['reto', 'Sublinhado', '<u>'],
+    ['onda', 'Ondulado · rever', '<u class="onda">'],
+    ['ponto', 'Pontilhado · conferir o cânone', '<u class="ponto">'],
+  ];
+
+  // De que categoria é cada par de marcas, e que etiqueta abre cada valor.
+  const CATEGORIAS = {
+    cor: {
+      eh: (p) => /^span class="cor[\s"-]/.test(p.chave),
+      abre: (v) => {
+        if (/^#[0-9a-fA-F]{3,8}$/.test(v)) return `<span class="cor" style="color:${v}">`;
+        const c = CORES.find((x) => x[0] === v);
+        return c ? `<span class="cor-${c[0]}" style="color:${c[2]}">` : null;
+      },
+    },
+    mt: {
+      eh: (p) => p.chave === '==' || /^mark\b/.test(p.chave),
+      abre: (v) => (MARCA_TEXTO.some((x) => x[0] === v) ? `<mark class="mt-${v}">` : null),
+    },
+    sub: {
+      eh: (p) => /^(u|ins)\b/.test(p.chave),
+      abre: (v) => (SUBLINHADOS.find((x) => x[0] === v) || [])[2] || null,
+    },
+  };
+  const fechaDe = (abre) => (abre === '==' ? '==' : '</' + /^<(\w+)/.exec(abre)[1] + '>');
+  const MD = new Set(['**', '*', '~~', '==']);
+
+  // Pinta o trecho selecionado: cor do texto, marca-texto ou sublinhado.
+  // valor null tira; o mesmo valor em todo o trecho também tira (alterna).
+  function pintar(tipo, qual, op = {}) {
+    const cat = CATEGORIAS[tipo];
+    if (!cat) return;
+    let { a, b } = atual();
+    if (a === b) {
+      // sem seleção: a palavra onde está o cursor
+      const letra = /[\p{L}\p{N}'’-]/u;
+      while (a > 0 && letra.test(valor[a - 1] || '')) a--;
+      while (b < valor.length && letra.test(valor[b] || '')) b++;
+      if (a === b) return;
+    }
+    let novoValor = qual ? cat.abre(qual) : null;
+    if (qual && !novoValor) return;
+    const k1 = indiceBloco(a), k2 = indiceBloco(b);
+    // valores atuais, letra a letra
+    const mapas = [];
+    let todos = true, algum = false;
+    for (let k = k1; k <= k2; k++) {
+      const blk = blocos[k], inf = blk.info;
+      if (inf.tipo === 'quebra' || !inf.miolo) { mapas.push(null); continue; }
+      const n = inf.miolo.length;
+      const vals = new Array(n).fill(null);
+      const remover = new Uint8Array(n);
+      const barreira = new Uint8Array(n);
+      for (const p of blk.pares || []) {
+        if (cat.eh(p)) {
+          const abre = p.chave === '==' ? '==' : inf.miolo.slice(p.a0, p.a1);
+          for (let q = p.a1; q < p.f0; q++) vals[q] = abre;
+          for (let q = p.a0; q < p.a1; q++) remover[q] = 1;
+          for (let q = p.f0; q < p.f1; q++) remover[q] = 1;
+        } else if (!MD.has(p.chave)) {
+          for (let q = p.a0; q < p.a1; q++) barreira[q] = 1;
+          for (let q = p.f0; q < p.f1; q++) barreira[q] = 1;
+          if (p.chave === '%%') for (let q = p.a1; q < p.f0; q++) barreira[q] = 1;
+        }
+      }
+      for (let q = 0; q < n; q++) if (blk.fl[q] & (TAG | NOTA)) barreira[q] = 1;
+      const de = Math.max(0, (k === k1 ? a : blk.o) - blk.o - inf.ini);
+      const ate = Math.min(n, (k === k2 ? b : blk.o + blk.t.length) - blk.o - inf.ini);
+      for (let q = de; q < ate; q++) {
+        if (blk.mk[q] || barreira[q] || /\s/.test(inf.miolo[q])) continue;
+        algum = true;
+        const v = vals[q];
+        const igual = tipo === 'sub' && op.alternar ? !!v : v === novoValor;
+        if (!igual) todos = false;
+      }
+      mapas.push({ k, vals, remover, barreira, de, ate });
+    }
+    if (!algum) return;
+    if (todos) novoValor = null;
+    let novo = valor;
+    for (let i = mapas.length - 1; i >= 0; i--) {
+      const m = mapas[i];
+      if (!m) continue;
+      const blk = blocos[m.k], inf = blk.info, s = inf.miolo;
+      for (let q = m.de; q < m.ate; q++) if (!blk.mk[q] && !m.barreira[q]) m.vals[q] = novoValor;
+      // reescreve o miolo: tira as marcas desta categoria e volta a pô-las por trechos
+      let out = '', buf = '', aberto = null;
+      const fechar = () => { if (aberto) { out += fechaDe(aberto); aberto = null; } };
+      for (let q = 0; q < s.length; q++) {
+        if (m.remover[q]) continue;
+        const c = s[q];
+        if (m.barreira[q]) { fechar(); out += buf + c; buf = ''; continue; }
+        if (blk.mk[q]) { buf += c; continue; }
+        const v = m.vals[q];
+        if (/\s/.test(c)) {
+          if (aberto && v === aberto) { buf += c; continue; }
+          fechar(); out += buf + c; buf = ''; continue;
+        }
+        if (aberto && v === aberto) { out += buf + c; buf = ''; continue; }
+        fechar();
+        out += buf; buf = '';
+        if (v) { out += v; aberto = v; }
+        out += c;
+      }
+      fechar();
+      out += buf;
+      let t = blk.t.slice(0, inf.ini) + out + blk.t.slice(inf.fim);
+      t = limpar(t, 0).t;
+      novo = novo.slice(0, blk.o) + t + novo.slice(blk.o + blk.t.length);
+    }
+    if (novo === valor) return;
+    const visA = visivelAte(valor, a), visB = visivelAte(valor, b);
+    guardarHistoria('formato');
+    redesenhar(novo);
+    mudar(novo, posDoVisivel(visA, false), posDoVisivel(visB, true), null);
+  }
+
+  // Marcas de revisão da cena (sublinhados ondulados e pontilhados, marca-texto), para a lista da margem.
+  function marcasDeRevisao() {
+    const out = [];
+    for (const blk of blocos) {
+      const inf = blk.info;
+      if (!inf || inf.tipo === 'quebra') continue;
+      for (const p of blk.pares || []) {
+        let tipo = null;
+        const abre = inf.miolo.slice(p.a0, p.a1);
+        if (CATEGORIAS.sub.eh(p) && /class="onda"/.test(abre)) tipo = 'onda';
+        else if (CATEGORIAS.sub.eh(p) && /class="ponto"/.test(abre)) tipo = 'ponto';
+        else if (CATEGORIAS.mt.eh(p)) tipo = 'mt-' + ((/mt-(\w+)/.exec(abre) || [])[1] || 'ouro');
+        if (!tipo) continue;
+        let texto = '';
+        for (let q = p.a1; q < p.f0; q++) if (!blk.mk[q]) texto += inf.miolo[q];
+        out.push({ tipo, a: blk.o + inf.ini + p.a0, b: blk.o + inf.ini + p.f1, texto });
+      }
+    }
+    return out.sort((x, y) => x.a - y.a);
   }
 
   /* ---------- estilos de parágrafo ---------- */
@@ -976,7 +1157,7 @@
 
   /* ---------- rodapé da folha: onde está o cursor ---------- */
 
-  const NOMES_ESTILO = { texto: 'Texto', titulo: 'Título', epigrafe: 'Epígrafe', citacao: 'Citação', carta: 'Carta', centro: 'Centrado', pensamento: 'Pensamento' };
+  const NOMES_ESTILO = { texto: 'Texto', titulo: 'Título', epigrafe: 'Epígrafe', citacao: 'Citação', carta: 'Carta', centro: 'Centrado', pensamento: 'Pensamento', memoria: 'Memória da Diana', fio: 'Pelo fio', rito: 'Canto e rito', inscricao: 'Inscrição' };
 
   function estadoAtual() {
     const { a, b } = sel;
@@ -984,14 +1165,18 @@
     const blk = blocos[k];
     const inf = blk && (blk.info || bloco(blk.t));
     const estilo = inf ? (inf.tipo === 'quebra' ? 'texto' : estiloDe(inf)) : 'texto';
-    const alinh = inf ? (inf.classes.find((c) => ALINHAMENTOS.includes(c)) || (estilo === 'titulo' || estilo === 'epigrafe' || estilo === 'centro' ? 'centro' : aparencia().justificar ? 'justo' : 'esquerda')) : 'esquerda';
-    let f = 0;
+    const alinh = inf ? (inf.classes.find((c) => ALINHAMENTOS.includes(c)) || (['titulo', 'epigrafe', 'centro', 'rito', 'inscricao'].includes(estilo) ? 'centro' : aparencia().justificar ? 'justo' : 'esquerda')) : 'esquerda';
+    let f = 0, ext = '';
     if (blk && blk.fl) {
       const x = Math.max(inf.ini, Math.min(inf.fim - 1, (a === b ? a - 1 : a) - blk.o));
       f = formatoEm(blk, x);
+      ext = (blk.ext && blk.ext[x - inf.ini]) || '';
     }
+    const cor = (/\bcor-(\w+)/.exec(ext) || [])[1] || (/\bcor\b/.test(ext) ? 'livre' : '');
+    const mt = (/\bmt-(\w+)/.exec(ext) || [])[1] || (f & HL ? 'ouro' : '');
+    const sub = f & U ? ((/\b(onda|ponto)\b/.exec(ext) || [])[1] || 'reto') : '';
     for (const p of pendente || []) f ^= MARCAS[p].bit;
-    return { estilo, alinh, b: !!(f & B), i: !!(f & I), u: !!(f & U), s: !!(f & S), vs: !!(f & VS), selecao: a !== b };
+    return { estilo, alinh, b: !!(f & B), i: !!(f & I), u: !!(f & U), s: !!(f & S), vs: !!(f & VS), cor, mt, sub, selecao: a !== b };
   }
 
   let estadoPendente = null;
@@ -1052,6 +1237,9 @@
     padrao: () => { ap[modo] = { ...PADRAO }; aplicarAparencia(); },
     estado: estadoAtual,
     // para os testes
+    pintar,
+    marcasDeRevisao,
+    paleta: { cores: CORES, marcaTexto: MARCA_TEXTO, sublinhados: SUBLINHADOS },
     _inline: inline,
     _bloco: bloco,
   };

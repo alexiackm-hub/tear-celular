@@ -109,7 +109,8 @@
   function etiquetas(s) {
     return s
       .replace(/&lt;(\/?)(u|s|del|mark)&gt;/g, '<$1$2>')
-      .replace(/&lt;(u|mark) class=&quot;([\w -]+)&quot;&gt;/g, '<$1 class="$2">')
+      .replace(/&lt;(u|mark|del|ins) class=&quot;([\w -]+)&quot;&gt;/g, '<$1 class="$2">')
+      .replace(/&lt;\/ins&gt;/g, '</ins>')
       .replace(/&lt;span class=&quot;vs&quot;&gt;/g, '<span class="vs">')
       .replace(/~~(?!\s)(.+?)~~/g, '<s>$1</s>')
       .replace(/==(?!\s)(.+?)==/g, '<mark>$1</mark>');

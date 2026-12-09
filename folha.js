@@ -739,7 +739,7 @@
       abre: (v) => (MARCA_TEXTO.some((x) => x[0] === v) ? `<mark class="mt-${v}">` : null),
     },
     sub: {
-      eh: (p) => /^(u|ins)\b/.test(p.chave),
+      eh: (p) => /^u\b/.test(p.chave),
       abre: (v) => (SUBLINHADOS.find((x) => x[0] === v) || [])[2] || null,
     },
   };
@@ -928,7 +928,7 @@
       let t = blk.t;
       const tira = [];
       for (const p of blk.pares) {
-        if (p.chave === '%%' || /^span style/.test(p.chave)) continue;
+        if (p.chave === '%%' || /^span style/.test(p.chave) || /^(del|ins) class="sug"/.test(p.chave)) continue;
         const a0 = p.a0 + inf.ini, f1 = p.f1 + inf.ini;
         if (a0 >= de - (p.a1 - p.a0) && f1 <= ate + (p.f1 - p.f0)) tira.push([p.f0 + inf.ini, p.f1 + inf.ini], [p.a0 + inf.ini, p.a1 + inf.ini]);
       }

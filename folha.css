@@ -46,6 +46,8 @@
 #texto-cena .u.s { text-decoration: underline line-through; }
 #texto-cena .vs, .leitura .vs { font-variant: small-caps; letter-spacing: .03em; }
 #texto-cena .hl, .leitura mark { background: #cfa64e33; color: inherit; }
+#texto-cena .s.sug, .leitura del.sug { text-decoration: line-through; text-decoration-color: #e08a96; color: color-mix(in srgb, #e08a96 70%, var(--tinta)); opacity: .85; }
+#texto-cena .u.sug, .leitura ins.sug { text-decoration: none; background: #7fa37a2e; border-bottom: 1px solid #7fa37aaa; }
 #texto-cena .u.onda, .leitura u.onda { text-decoration: underline wavy; text-decoration-color: #d9534f; text-decoration-thickness: 1px; text-underline-offset: .22em; }
 #texto-cena .u.ponto, .leitura u.ponto { text-decoration: underline dotted; text-decoration-color: #5b9bd5; text-decoration-thickness: 2px; text-underline-offset: .22em; }
 #texto-cena .hl.mt-ouro, .leitura mark.mt-ouro { background: #cfa64e40; }

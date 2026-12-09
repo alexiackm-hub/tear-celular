@@ -1,6 +1,6 @@
 // O Tear de bolso funciona sem rede: guarda o próprio app no celular.
 // O texto do livro nunca passa por aqui (fica no IndexedDB e vai direto ao GitHub).
-const VERSAO = 'tear-1.6.0-09cf5c24';
+const VERSAO = 'tear-1.13.0-2d4ba203';
 const ARQUIVOS = ["./","capa.jpg","celular.css","celular.js","cofre.js","folha.css","folha.js","fontes/eb-garamond-latin-400-italic.woff2","fontes/eb-garamond-latin-400-normal.woff2","fontes/eb-garamond-latin-500-normal.woff2","fontes/fontes.css","fontes/im-fell-english-latin-400-italic.woff2","fontes/im-fell-english-latin-400-normal.woff2","fontes/im-fell-english-sc-latin-400-normal.woff2","fontes/spectral-latin-300-italic.woff2","fontes/spectral-latin-300-normal.woff2","fontes/spectral-latin-400-italic.woff2","fontes/spectral-latin-400-normal.woff2","fontes/spectral-latin-500-normal.woff2","icones/icone-180.png","icones/icone-192.png","icones/icone-512.png","icones/icone-mascara-512.png","manifest.webmanifest","manuscrito.js"];
 
 self.addEventListener('install', (e) => {

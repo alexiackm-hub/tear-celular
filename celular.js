@@ -102,7 +102,7 @@ async function atualizarArvore() {
   } catch (e) {
     const g = await Banco.get('meta', 'arvore');
     if (g && !st.arvore.size) { st.arvore = new Map(g.itens); st.ultimaArvore = new Date(g.quando); }
-    if (semRede(e)) fio('espera', 'sem rede · a ler o que está guardado no celular');
+    if (semRede(e)) fio('espera', 'sem rede · a ler o que está salvo no celular');
     else fio('ruim', e.message);
     if (e.status === 401) aviso('A chave não abriu o cofre', 'Ela pode ter expirado. Em Ajustes, toque em "Trocar a chave".');
     return false;
@@ -166,7 +166,7 @@ async function enviarPendentes() {
     marcar('', 'atado');
     fio('bom', 'atado ao cofre');
   } catch (e) {
-    if (semRede(e)) { marcar('longe', 'no celular'); fio('espera', 'sem rede · o texto está guardado no celular e segue quando a rede voltar'); }
+    if (semRede(e)) { marcar('longe', 'no celular'); fio('espera', 'sem rede · o texto está salvo no celular e segue quando a rede voltar'); }
     else { marcar('erro', 'o fio partiu'); fio('ruim', e.message); agendarEnvio(30000); }
   } finally {
     enviando = false;
@@ -202,7 +202,7 @@ async function enviarUm(p) {
       await st.cofre.gravarArquivo(copia, remoto.texto, null, `Tear (celular): guarda a versão do computador de ${nomeDe(rel)}`);
       const r = await st.cofre.gravarArquivo(rel, p.texto, remoto.sha, msg);
       await concluir(p, r.sha, p.texto);
-      aviso('Duas versões da mesma cena', `O computador também mexeu nesta cena. O seu texto ficou no capítulo, e o do computador foi guardado ao lado como "${nomeDe(copia)}". Nada se perdeu.`);
+      aviso('Duas versões da mesma cena', `O computador também mexeu nesta cena. O seu texto ficou no capítulo, e o do computador foi salvo ao lado como "${nomeDe(copia)}". Nada se perdeu.`);
     }
   }
 }
@@ -414,7 +414,7 @@ async function abrirArquivo(rel) {
     ir('tela-arquivo', desenharArquivo);
     $('arquivo-corpo').scrollTop = 0;
   } catch (e) {
-    aviso('Não consegui abrir', semRede(e) ? 'Este capítulo ainda não foi guardado no celular e não há rede.' : e.message);
+    aviso('Não consegui abrir', semRede(e) ? 'Este capítulo ainda não foi salvo no celular e não há rede.' : e.message);
   }
 }
 
@@ -609,8 +609,9 @@ $('ferramentas').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-f]');
   if (!b) return;
   const f = b.dataset.f;
-  if (f === 'ler') { if (!st.lendoTudo) usarLeitura(!st.lendo); return; }
+  if (f === 'ler') { fecharPincel(); if (!st.lendoTudo) usarLeitura(!st.lendo); return; }
   if (st.lendo) return;
+  if (f === 'pincel') { alternarPincel(); return; }
   if (usaFolha()) {
     const ed = $('texto-cena');
     ed.focus();
@@ -629,8 +630,73 @@ $('ferramentas').addEventListener('click', (e) => {
     else if (f === 'refazer') { t.focus(); document.execCommand('redo'); }
   }
 });
+/* ---------- a gaveta do pincel: cor, marca-texto, sublinhado e estilo ---------- */
+
+const MT_AMOSTRA = { ouro: '#cfa64e', sangue: '#d9534f', musgo: '#7fa37a', ardosia: '#5b9bd5', lilas: '#a27ae0' };
+const ESTILOS_CEL = [['texto', 'Texto'], ['pensamento', 'Pensamento'], ['memoria', 'Memória da Diana'], ['fio', 'Pelo fio'], ['rito', 'Canto e rito'], ['carta', 'Carta'], ['inscricao', 'Inscrição'], ['epigrafe', 'Epígrafe'], ['centro', 'Centrado']];
+let estadoFolha = {};
+
+function fecharPincel() { $('gaveta-pincel').hidden = true; document.querySelector('[data-f="pincel"]').classList.remove('ativo'); }
+
+// No texto simples não há folha: põe as etiquetas à volta da seleção.
+function pincelNoSimples(tipo, v) {
+  const P = window.Folha && Folha.paleta;
+  if (!P || !v) return;
+  if (tipo === 'cor') { const c = P.cores.find((x) => x[0] === v); if (c) inserirNoSimples(`<span class="cor-${c[0]}" style="color:${c[2]}">`, '</span>'); }
+  else if (tipo === 'mt') inserirNoSimples(`<mark class="mt-${v}">`, '</mark>');
+  else if (tipo === 'sub') inserirNoSimples(v === 'reto' ? '<u>' : `<u class="${v}">`, '</u>');
+}
+
+function usarPincel(tipo, v) {
+  if (usaFolha()) {
+    const ed = $('texto-cena');
+    ed.focus({ preventScroll: true });
+    if (tipo === 'estilo') Folha.estilo(v);
+    else Folha.pintar(tipo, v);
+  } else if (tipo !== 'estilo') pincelNoSimples(tipo, v);
+  desenharPincel();
+}
+
+function desenharPincel() {
+  const g = $('gaveta-pincel');
+  if (g.hidden || !window.Folha) return;
+  const P = Folha.paleta;
+  const d = estadoFolha;
+  g.replaceChildren();
+  const titulo = (t) => el('h4', {}, t);
+  const fila = (...filhos) => el('div', { class: 'fila' }, ...filhos);
+  const bot = (cls, rotulo, fn, estilo) => {
+    const b = el('button', { class: cls, 'aria-label': rotulo, title: rotulo });
+    if (estilo) b.style.background = estilo;
+    b.addEventListener('click', fn);
+    return b;
+  };
+  g.append(
+    titulo('Cor do texto'),
+    fila(...P.cores.map(([v, nome, hex]) => bot('amostra' + (d.cor === v ? ' ativo' : ''), nome, () => usarPincel('cor', v), hex)), bot('amostra nada', 'Sem cor', () => usarPincel('cor', null))),
+    titulo('Marca-texto'),
+    fila(...P.marcaTexto.map(([v, nome]) => bot('amostra' + (d.mt === v ? ' ativo' : ''), nome, () => usarPincel('mt', v), MT_AMOSTRA[v])), bot('amostra nada', 'Sem marca-texto', () => usarPincel('mt', null))),
+    titulo('Sublinhado'),
+    fila(...P.sublinhados.map(([v, nome]) => { const b = bot('chip' + (d.sub === v ? ' ativo' : ''), nome, () => usarPincel('sub', v)); b.append(el('u', { class: v === 'reto' ? '' : v }, nome)); return b; }), (() => { const b = bot('chip', 'Sem sublinhado', () => usarPincel('sub', null)); b.textContent = 'Sem sublinhado'; return b; })()),
+  );
+  for (const b of g.querySelectorAll('.amostra.nada')) b.textContent = '⊘';
+  if (usaFolha()) {
+    g.append(titulo('Parágrafo'), fila(...ESTILOS_CEL.map(([v, nome]) => { const b = bot('chip' + (d.estilo === v ? ' ativo' : ''), nome, () => usarPincel('estilo', v)); b.textContent = nome; return b; })));
+  }
+}
+
+function alternarPincel() {
+  const g = $('gaveta-pincel');
+  g.hidden = !g.hidden;
+  document.querySelector('[data-f="pincel"]').classList.toggle('ativo', !g.hidden);
+  desenharPincel();
+}
+$('gaveta-pincel').addEventListener('pointerdown', (e) => { if (e.target.closest('button')) e.preventDefault(); });
+
 window.addEventListener('folha:estado', (e) => {
   const d = e.detail;
+  estadoFolha = d;
+  if (!$('gaveta-pincel').hidden) desenharPincel();
   document.querySelector('[data-f="b"]').classList.toggle('ativo', !!d.b);
   document.querySelector('[data-f="i"]').classList.toggle('ativo', !!d.i);
 });
@@ -649,7 +715,7 @@ async function abrirNota(rel) {
     ir('tela-nota', desenharNota);
     document.querySelector('#tela-nota .rolar').scrollTop = 0;
   } catch (e) {
-    aviso('Não consegui abrir', semRede(e) ? 'Esta nota ainda não foi guardada no celular e não há rede.' : e.message);
+    aviso('Não consegui abrir', semRede(e) ? 'Esta nota ainda não foi salva no celular e não há rede.' : e.message);
   }
 }
 function desenharNota() {
@@ -832,7 +898,7 @@ $('form-inspiracao').onsubmit = async (e) => {
   await Banco.put('arquivos', nota, { rel: nota, sha: null, texto: corpo });
   st.arvore.set(nota, st.arvore.get(nota) || null);
   history.back();
-  aviso('Guardada no Caderno', insp.fotos.length ? 'A foto está a subir para o cofre. Já aparece no Caderno.' : 'A ideia está a caminho do cofre.', 3500);
+  aviso('Salva no Caderno', insp.fotos.length ? 'A foto está a subir para o cofre. Já aparece no Caderno.' : 'A ideia está a caminho do cofre.', 3500);
   agendarEnvio(200);
 };
 

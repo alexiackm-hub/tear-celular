@@ -14,6 +14,7 @@ const M = Manuscrito;
 const VERSAO = '1.6.0';
 const CHAVE_ACESSO = 'tear.bolso.acesso';
 const CHAVE_PREF = 'tear.bolso.pref';
+const CHAVE_LUGAR = 'tear.bolso.lugar';
 
 /* ---------- guardar no celular (IndexedDB) ---------- */
 
@@ -233,7 +234,12 @@ function recarregarSeAberto(rel, texto) {
   if (!$('tela-cena').hidden) {
     const i = Math.min(st.cena, st.arq.cap.cenas.length - 1);
     const meio = valorEditor();
+    const ed = editor();
+    const cur = [ed.selectionStart || 0, ed.selectionEnd || 0];
+    const rol = rolagens().map((e) => (e ? e.scrollTop : 0));
     abrirCena(i, { manterHistoria: true });
+    editor().setSelectionRange(cur[0], cur[1]);
+    rolagens().forEach((e, k) => { if (e) e.scrollTop = rol[k]; });
     if (valorEditor() !== meio) aviso('O computador também escreveu', 'Juntei o que o computador escreveu noutras cenas deste capítulo.');
   } else if (!$('tela-arquivo').hidden) desenharArquivo();
 }
@@ -276,6 +282,56 @@ function mostrar(id, { volta = false } = {}) {
   for (const t of TELAS) $(t).hidden = t !== id;
   $(id).classList.toggle('volta', volta);
   telaAtual = id;
+  guardarLugar();
+}
+
+/* ---------- onde ela estava ---------- */
+
+// O celular pode fechar o Tear quando a Alexia vai a outro app. Por isso o Tear
+// anota sempre onde ela está (capítulo, cena, cursor, rolagem e o texto ainda
+// não enviado) e, ao abrir de novo, volta exatamente ali.
+const rolagens = () => [$('folha'), $('leitura'), $('texto-cena'), $('texto-simples'), $('arquivo-corpo')];
+function guardarLugar() {
+  try {
+    if (!st.arq || (telaAtual !== 'tela-cena' && telaAtual !== 'tela-arquivo')) { localStorage.removeItem(CHAVE_LUGAR); return; }
+    const l = { rel: st.arq.rel, sha: st.arq.sha, cena: null, quando: Date.now(), rolagem: rolagens().map((e) => (e ? e.scrollTop : 0)) };
+    if (telaAtual === 'tela-cena' && !st.lendoTudo) {
+      if (st.cena !== -1 && !st.arq.cap.cenas[st.cena]) return;
+      l.cena = st.cena;
+      l.lendo = !!st.lendo;
+      l.cursor = [editor().selectionStart || 0, editor().selectionEnd || 0];
+      l.texto = M.serialize(st.arq.cap);
+    }
+    localStorage.setItem(CHAVE_LUGAR, JSON.stringify(l));
+  } catch { /* sem guarda: paciência */ }
+}
+
+async function voltarAoLugar() {
+  let l = null;
+  try { l = JSON.parse(localStorage.getItem(CHAVE_LUGAR) || 'null'); } catch { /* nada */ }
+  if (!l || !l.rel || Date.now() - (l.quando || 0) > 14 * 864e5) return false;
+  let r;
+  try { r = await lerArquivo(l.rel); } catch { return false; }
+  let texto = r.texto;
+  // o que ela escreveu nos últimos instantes, se o celular fechou antes de guardar
+  if (l.texto && l.texto !== r.texto && l.sha === r.sha) { texto = l.texto; await guardarNoCelular(l.rel, texto); }
+  st.arq = { rel: l.rel, sha: r.sha, texto, cap: M.parse(texto) };
+  history.pushState({ id: 'tela-arquivo' }, '');
+  desenharArquivo();
+  mostrar('tela-arquivo');
+  if (l.cena !== null && l.cena !== undefined) {
+    const min = temAbertura(st.arq.cap) ? -1 : 0;
+    const i = Math.max(min, Math.min(l.cena, st.arq.cap.cenas.length - 1));
+    if (i >= -1 && (i === -1 || st.arq.cap.cenas[i])) {
+      irCena(i);
+      if (l.lendo) usarLeitura(true);
+      if (l.cursor) editor().setSelectionRange(l.cursor[0], l.cursor[1]);
+    }
+  }
+  const voltarRolagem = () => rolagens().forEach((e, k) => { if (e && l.rolagem && l.rolagem[k]) e.scrollTop = l.rolagem[k]; });
+  voltarRolagem();
+  requestAnimationFrame(() => { voltarRolagem(); guardarLugar(); });
+  return true;
 }
 function ir(id, desenhar) {
   history.pushState({ id }, '');
@@ -1005,9 +1061,16 @@ async function comecar() {
   if (!a) { mostrarEntrar(); return; }
   st.cofre = Cofre.criar({ token: a.token, repo: a.repo, ramo: a.ramo || 'main' });
   history.replaceState({ id: 'tela-livro' }, '');
+  const lugar = localStorage.getItem(CHAVE_LUGAR);
   mostrar('tela-livro');
+  if (lugar) localStorage.setItem(CHAVE_LUGAR, lugar);
   desenharLivro();
+  // volta para onde ela estava (com o que está guardado no celular, mesmo sem rede)
+  let voltou = await voltarAoLugar();
+  const antes = st.arq ? st.arq.sha : null;
   await atualizarArvore();
+  if (!voltou) voltou = await voltarAoLugar();
+  else if (st.arq) await conferirAberto(antes);
   await lembrarFotos();
   desenharLivro();
   enviarPendentes();
@@ -1020,23 +1083,29 @@ async function aoVoltar() {
   await enviarPendentes();
   const antes = st.arq && st.arvore.get(st.arq.rel);
   if (!(await atualizarArvore())) return;
-  if (st.arq) {
-    const agora = st.arvore.get(st.arq.rel);
-    const pend = await Banco.get('pendentes', st.arq.rel);
-    if (agora && agora !== antes && !pend && agora !== st.arq.sha) {
-      const r = await lerArquivo(st.arq.rel);
-      st.arq.sha = r.sha;
-      recarregarSeAberto(st.arq.rel, r.texto);
-      if (telaAtual === 'tela-cena') aviso('Atualizado', 'Este capítulo mudou no computador e já está aqui.', 3500);
-    }
-  }
+  if (st.arq) await conferirAberto(antes);
   if (telaAtual === 'tela-livro') desenharLivro();
   trazerTudo();
 }
+
+// Se o computador mudou o capítulo aberto, traz a mudança sem tirar a Alexia da cena.
+async function conferirAberto(antes) {
+  const agora = st.arvore.get(st.arq.rel);
+  const pend = await Banco.get('pendentes', st.arq.rel);
+  if (agora && agora !== antes && !pend && agora !== st.arq.sha) {
+    await gravarAgora();
+    if (await Banco.get('pendentes', st.arq.rel)) return;
+    const r = await lerArquivo(st.arq.rel);
+    st.arq.sha = r.sha;
+    recarregarSeAberto(st.arq.rel, r.texto);
+    if (telaAtual === 'tela-cena') aviso('Atualizado', 'Este capítulo mudou no computador e já está aqui.', 3500);
+  }
+}
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') aoVoltar();
-  else { gravarAgora(); enviarPendentes(); }
+  else { guardarLugar(); gravarAgora(); enviarPendentes(); }
 });
+window.addEventListener('pagehide', guardarLugar);
 window.addEventListener('online', aoVoltar);
 setInterval(() => { if (document.visibilityState === 'visible' && telaAtual !== 'tela-cena') aoVoltar(); }, 90000);
 

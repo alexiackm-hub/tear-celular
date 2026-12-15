@@ -225,6 +225,9 @@
     if (!b.miolo) h += '<br>';
     d.innerHTML = h;
     for (const c of d.querySelectorAll('[data-cor]')) c.style.color = c.dataset.cor;
+    // cada pedaço lembra de que parágrafo veio e o que dizia: se o teclado do
+    // celular mexer direto na folha, as marcas escondidas voltam inteiras
+    for (const c of d.children) if (c.dataset && c.dataset.o !== undefined) { c.blkRef = blk; c.orig = c.textContent; }
     if (!b.miolo) { blk.pares = []; blk.mk = new Uint8Array(0); blk.fl = new Uint16Array(0); blk.ext = []; }
     if (b.tipo === 'quebra') { blk.pares = []; blk.mk = new Uint8Array(b.miolo.length); blk.fl = new Uint16Array(b.miolo.length); blk.ext = []; }
     d.blk = blk;
@@ -1022,20 +1025,73 @@
   });
 
   el.addEventListener('compositionstart', () => { compondo = true; });
-  // Quando a própria folha (teclado com acentos compostos, corretor) mexe direto
-  // num parágrafo, relê esse parágrafo e volta a desenhá-lo.
-  function ressincronizar() {
+  // Quando a própria folha (teclado do celular, acentos compostos, corretor) mexe
+  // direto no texto, relê a folha inteira. As marcas escondidas (<span …>, </span>,
+  // **, <p class>) nunca vêm do que a folha mostra: vêm do texto guardado, inteiras.
+  // Assim o teclado não consegue comer um ">" ou um "</span>" que a pessoa nem vê.
+  function lerFolha() {
     const s = window.getSelection();
-    const d = blocoDe(s.anchorNode);
-    if (!d) { const v = valor; valor = '\u0000'; redesenhar(v); return; }
-    const cursor = posDeDom(s.anchorNode, s.anchorOffset);
-    const blk = d.blk;
-    const texto = d.textContent.replace(/\n/g, '');
-    const novo = valor.slice(0, blk.o) + texto + valor.slice(blk.o + blk.t.length);
+    const an = s.rangeCount ? s.anchorNode : null, ao = s.anchorOffset;
+    let out = '', cursor = null, mexida = null, refazerTudo = false;
+    const vistos = new Set();
+    let primeiro = true;
+    for (const d of [...el.childNodes]) {
+      const dono = d.blk || null;
+      if (!dono || vistos.has(dono)) refazerTudo = true;
+      if (dono) vistos.add(dono);
+      const sep = primeiro ? '' : dono && dono.sep ? dono.sep : '\n\n';
+      primeiro = false;
+      out += sep;
+      if (d.nodeType === 3) { if (an === d) cursor = out.length + ao; out += d.data.replace(/\n/g, ''); continue; }
+      if (d.nodeType !== 1) continue;
+      if (an === d) cursor = out.length;
+      const filhos = [...d.childNodes];
+      filhos.forEach((c, idx) => {
+        if (an === d && ao === idx) cursor = out.length;
+        if (c.nodeName === 'BR') return;
+        const dentro = an && (c === an || c.contains(an));
+        if (c.nodeType === 3) { if (dentro) cursor = out.length + ao; out += c.data.replace(/\n/g, ''); return; }
+        if (c.nodeType !== 1) return;
+        const marca = c.classList.contains('m');
+        if (marca) {
+          if (!c.blkRef) return; // pedaço copiado pelo navegador: a marca original já está noutro lado
+          const inf = c.blkRef.info;
+          const o = +c.dataset.o;
+          // abertura/fecho de parágrafo (### , <p class>, </p>) de um parágrafo que se juntou a este: sai
+          if (c.blkRef !== dono && inf && (o < inf.ini || o >= inf.fim)) return;
+          if (c.textContent !== c.orig && mexida === null) mexida = out.length + c.orig.length;
+          out += c.orig;
+          if (dentro) cursor = out.length;
+          return;
+        }
+        const t = c.textContent.replace(/\n/g, '');
+        if (dentro) cursor = out.length + (an.nodeType === 3 ? Math.min(ao, t.length) : ao > 0 ? t.length : 0);
+        out += t;
+      });
+      if (an === d && ao >= filhos.length) cursor = out.length;
+      // o parágrafo mudou na folha: precisa ser redesenhado
+      if (dono && d.textContent !== dono.t) dono.t = '\u0000';
+    }
+    if (!el.childNodes.length) refazerTudo = true;
+    return { texto: out, cursor, mexida, refazerTudo };
+  }
+
+  function ressincronizar() {
+    const r = lerFolha();
+    const antes = valor;
     guardarHistoria('digitar');
-    blk.t = '\u0000'; // obriga o redesenho deste parágrafo
-    redesenhar(novo);
-    selecionar(cursor, cursor);
+    if (r.refazerTudo || el.children.length !== blocos.length) { valor = r.texto; desenharTudo(); }
+    else redesenhar(r.texto);
+    if (r.texto === antes && r.mexida !== null && r.cursor !== null && r.cursor <= r.mexida) {
+      // o teclado tentou apagar uma marca escondida: era um "apagar" de verdade,
+      // e apaga a letra (ou junta a linha) que a pessoa vê antes do cursor
+      if (historia.length && historia[historia.length - 1].valor === antes) historia.pop();
+      selecionar(r.mexida, r.mexida);
+      apagar(-1, null);
+      return;
+    }
+    const c = r.cursor === null ? sel.a : Math.max(0, Math.min(valor.length, r.cursor));
+    selecionar(c, c);
     el.dispatchEvent(new Event('input', { bubbles: true }));
   }
   el.addEventListener('compositionend', () => { compondo = false; ressincronizar(); });

@@ -176,8 +176,16 @@
     let ult = 0, sep = '', m;
     while ((m = re.exec(v))) {
       out.push({ t: v.slice(ult, m.index), o: ult, sep });
-      sep = m[0];
-      ult = m.index + m[0].length;
+      // Quebras a mais são parágrafos vazios: têm lugar na folha, para o cursor
+      // poder ficar neles (é o que acontece ao abrir um parágrafo entre dois outros).
+      let p = m.index, resto = m[0].length;
+      while (resto >= 3) {
+        const n = resto === 3 ? 1 : 2;
+        p += n; resto -= n;
+        out.push({ t: '', o: p, sep: v.slice(p - n, p) });
+      }
+      sep = v.slice(p, p + resto);
+      ult = p + resto;
     }
     out.push({ t: v.slice(ult), o: ult, sep });
     return out;
@@ -283,7 +291,7 @@
     const blk = d.blk;
     if (no === d) {
       const filho = d.childNodes[off];
-      if (!filho || !filho.dataset) return blk.o + blk.info.fim;
+      if (!filho || !filho.dataset || filho.dataset.o === undefined) return blk.o + blk.info.fim;
       return blk.o + Math.max(blk.info.ini, Math.min(blk.info.fim, +filho.dataset.o));
     }
     const span = no.nodeType === 3 ? no.parentNode : no;
@@ -447,9 +455,56 @@
     return { t, cursor };
   }
 
+  /* ---------- a cor (e os outros formatos) que passa de um parágrafo ao outro ---------- */
+
+  // Notas e sugestões do Claude não passam para o texto novo.
+  const passaAdiante = (chave) => chave !== '%%' && !/^(del|ins)\b/.test(chave);
+
+  // As marcas abertas num ponto do miolo, de fora para dentro.
+  function abertosEm(blk, x) {
+    return (blk.pares || []).filter((p) => p.a1 <= x && p.f0 >= x && p.chave !== '%%').sort((p, q) => p.a0 - q.a0);
+  }
+  const abreDe = (blk, pares) => pares.map((p) => blk.info.miolo.slice(p.a0, p.a1));
+  const fecharTodas = (abre) => [...abre].reverse().map((m) => (m[0] === '<' ? fechaDe(m) : m)).join('');
+
+  // As marcas que um parágrafo vazio dá ao que se escrever nele: as que trouxe ao
+  // nascer ou, se não se sabe, as do fim do último parágrafo com texto.
+  function herancaDe(blk) {
+    if (blk.heranca) return blk.heranca;
+    for (let k = blocos.indexOf(blk) - 1; k >= 0; k--) {
+      const ant = blocos[k];
+      if (ant.heranca) return ant.heranca;
+      if (!ant.info || !ant.info.miolo) continue;
+      if (ant.info.tipo === 'quebra') return [];
+      let x = ant.info.miolo.length;
+      while (x > 0 && ant.mk[x - 1]) x--;
+      return abreDe(ant, abertosEm(ant, x).filter((p) => passaAdiante(p.chave)));
+    }
+    return [];
+  }
+  function deixarHeranca(k, abre) {
+    const blk = blocos[k];
+    if (blk && blk.info && !blk.info.miolo) blk.heranca = abre;
+  }
+
+  // O que se escreve entra com o formato da letra anterior (no começo do
+  // parágrafo, com o da seguinte), nunca do lado de fora da cor.
+  function pontoDeEscrita(p) {
+    const blk = blocos[indiceBloco(p)];
+    const inf = blk.info;
+    if (!inf || !inf.miolo || inf.tipo === 'quebra') return p;
+    const x0 = Math.max(0, Math.min(inf.miolo.length, p - blk.o - inf.ini));
+    let x = x0, m;
+    while ((m = blk.pares.find((q) => q.f1 === x && passaAdiante(q.chave)))) x = m.f0;
+    if (x === 0 || blk.mk.slice(0, x).every(Boolean)) while ((m = blk.pares.find((q) => q.a0 === x && passaAdiante(q.chave)))) x = m.a1;
+    return x === x0 ? p : blk.o + inf.ini + x;
+  }
+
   // Troca o intervalo [a, b] pelo texto, como a pessoa espera: apagar leva as
   // letras e deixa as marcas; parágrafos que se juntam ficam com o estilo do primeiro.
   function trocarInteligente(a, b, texto, tipo) {
+    if (a !== b && texto.includes('\n')) { trocarInteligente(a, b, '', tipo); a = b = sel.a; }
+    if (a === b && texto) a = b = pontoDeEscrita(a);
     const k1 = indiceBloco(a);
     const k2 = indiceBloco(b);
     const b1 = blocos[k1], b2 = blocos[k2];
@@ -468,7 +523,18 @@
     const antes = b1.t.slice(0, la);
     const depois = b2.t.slice(lb, i2.fim);
     const fecho = b1.t.slice(i1.fim);
-    let novoBloco = antes + texto + marcas + depois + fecho;
+    const vazio = !i1.miolo;
+    const pares = vazio ? [] : abertosEm(b1, la - i1.ini);
+    const abre = vazio ? herancaDe(b1) : abreDe(b1, pares);
+    const heranca = vazio ? abre : abreDe(b1, pares.filter((p) => passaAdiante(p.chave)));
+    let fim = '';
+    // colar vários parágrafos: cada um fecha e reabre a cor de onde caiu
+    if (abre.length && texto && !(vazio && /<\w/.test(texto))) {
+      const fe = fecharTodas(abre), ab = abre.join('');
+      texto = texto.replace(/\n+/g, (q) => fe + q + ab);
+      if (vazio) { texto = ab + texto; fim = fe; }
+    }
+    let novoBloco = antes + texto + fim + marcas + depois + fecho;
     const cursorLocal = antes.length + texto.length;
     const lim = limpar(novoBloco, cursorLocal);
     novoBloco = lim.t;
@@ -476,6 +542,7 @@
     const novo = valor.slice(0, b1.o) + novoBloco + valor.slice(fimB2);
     const c = b1.o + lim.cursor;
     mudar(novo, c, c, tipo);
+    deixarHeranca(indiceBloco(c), heranca);
   }
 
   // Troca exata, letra a letra (para os outros módulos: sinônimos, rodadas, notas).
@@ -495,7 +562,10 @@
     const miolo = inf.miolo;
     let esq = miolo.slice(0, x);
     let dir = miolo.slice(x);
-    const abertos = (blk.pares || []).filter((p) => p.a1 <= x && p.f0 >= x && p.chave !== '%%').sort((p, q) => p.a0 - q.a0);
+    const abertos = abertosEm(blk, x);
+    // no fim (ou no começo) do parágrafo, o cursor pode estar do lado de fora da cor
+    const y = pontoDeEscrita(a) - blk.o - inf.ini;
+    const heranca = miolo ? abreDe(blk, abertosEm(blk, y).filter((p) => passaAdiante(p.chave))) : herancaDe(blk);
     for (const p of [...abertos].reverse()) esq += miolo.slice(p.f0, p.f1);
     dir = abertos.map((p) => miolo.slice(p.a0, p.a1)).join('') + dir;
     const estilo = estiloDe(inf);
@@ -512,6 +582,9 @@
     void prefixoDir;
     const c = blk.o + esqBloco.length + quebra.length + lim.cursor;
     mudar(novo, c, c, 'partir');
+    const kc = indiceBloco(c);
+    deixarHeranca(kc, heranca);
+    deixarHeranca(kc - 1, heranca);
   }
 
   // Posição da letra visível anterior/seguinte (salta marcas escondidas).
@@ -575,8 +648,10 @@
       else if (t === "'") t = /(^|[\s(\[{—–\n])$/.test(ant.slice(-1) || '\n') ? '‘' : '’';
     }
     if (pendente && a === b) {
-      const ab = pendente.map((m) => MARCAS[m].abre).join('');
-      const fe = [...pendente].reverse().map((m) => MARCAS[m].fecha).join('');
+      const dono = blocos[indiceBloco(a)];
+      const her = dono.info && !dono.info.miolo ? herancaDe(dono) : [];
+      const ab = her.join('') + pendente.map((m) => MARCAS[m].abre).join('');
+      const fe = [...pendente].reverse().map((m) => MARCAS[m].fecha).join('') + fecharTodas(her);
       pendente = null;
       const novo = valor.slice(0, de) + ab + t + fe + valor.slice(b);
       const c = de + ab.length + t.length;
@@ -1042,6 +1117,7 @@
       const sep = primeiro ? '' : dono && dono.sep ? dono.sep : '\n\n';
       primeiro = false;
       out += sep;
+      const inicio = out.length;
       if (d.nodeType === 3) { if (an === d) cursor = out.length + ao; out += d.data.replace(/\n/g, ''); continue; }
       if (d.nodeType !== 1) continue;
       if (an === d) cursor = out.length;
@@ -1069,6 +1145,17 @@
         out += t;
       });
       if (an === d && ao >= filhos.length) cursor = out.length;
+      // o teclado escreveu num parágrafo vazio: o texto recebe a cor que o parágrafo herdou
+      if (dono && dono.info && !dono.info.miolo && d.textContent.trim() && d.textContent !== dono.t) {
+        const her = herancaDe(dono);
+        const de = inicio + dono.info.ini;
+        const ate = out.length - (dono.t.length - dono.info.fim);
+        if (her.length && ate > de) {
+          const ab = her.join('');
+          out = out.slice(0, de) + ab + out.slice(de, ate) + fecharTodas(her) + out.slice(ate);
+          if (cursor !== null && cursor >= de) cursor = Math.min(cursor, ate) + ab.length;
+        }
+      }
       // o parágrafo mudou na folha: precisa ser redesenhado
       if (dono && d.textContent !== dono.t) dono.t = '\u0000';
     }
@@ -1076,8 +1163,40 @@
     return { texto: out, cursor, mexida, refazerTudo };
   }
 
+  // O teclado partiu um parágrafo por conta própria: a cor que ficou aberta no de
+  // cima e fechada no de baixo (onde está o cursor) passa a abrir e fechar em cada
+  // um. Só mexe nesses dois parágrafos.
+  function equilibrar(texto, cursor) {
+    if (cursor === null) return { texto, cursor };
+    const partes = partir(texto);
+    let k = partes.length - 1;
+    while (k > 0 && partes[k].o > cursor) k--;
+    if (!k) return { texto, cursor };
+    const cima = partes[k - 1], baixo = partes[k];
+    const abertas = [];
+    let soltas = 0;
+    const contar = (t, pilha, semPar) => {
+      for (const m of t.matchAll(/<(\/?)(span|u|mark)((?:\s[^<>]*)?)>/g)) {
+        if (!m[1]) { pilha.push(m[0]); continue; }
+        const j = pilha.map((q) => /^<(\w+)/.exec(q)[1]).lastIndexOf(m[2]);
+        if (j >= 0) pilha.splice(j, 1); else semPar();
+      }
+    };
+    contar(cima.t, abertas, () => {});
+    contar(baixo.t, [], () => { soltas++; });
+    const passam = soltas ? abertas.slice(-soltas) : [];
+    if (!passam.length) return { texto, cursor };
+    const fe = fecharTodas(passam), ab = passam.join('');
+    const fimCima = cima.o + cima.t.length;
+    return {
+      texto: texto.slice(0, fimCima) + fe + texto.slice(fimCima, baixo.o) + ab + texto.slice(baixo.o),
+      cursor: cursor + fe.length + ab.length,
+    };
+  }
+
   function ressincronizar() {
     const r = lerFolha();
+    if (el.children.length > blocos.length) Object.assign(r, equilibrar(r.texto, r.cursor));
     const antes = valor;
     guardarHistoria('digitar');
     if (r.refazerTudo || el.children.length !== blocos.length) { valor = r.texto; desenharTudo(); }

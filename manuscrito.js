@@ -161,7 +161,12 @@
     for (const l of linhas) {
       const h = /^(#{1,4})\s+(.*)$/.exec(l);
       const li = /^\s*(?:[-*+]|(\d+)[.)])\s+(.*)$/.exec(l);
-      if (h) {
+      const img = /^\s*!\[\[([^\]|]+\.(?:jpe?g|png|webp|gif|avif))(?:\|[^\]]*)?\]\]\s*$/i.exec(l);
+      if (img) {
+        // Imagem do Obsidian sozinha na linha: o Tear do PC preenche o src com a imagem do Caderno.
+        fecharPar(); fecharLista();
+        out.push(`<img class="embutida" alt="" data-nome="${encodeURIComponent(img[1].trim())}">`);
+      } else if (h) {
         fecharPar(); fecharLista();
         const n = Math.min(5, h[1].length + 1);
         out.push(`<h${n}>${inlineNota(h[2])}</h${n}>`);
@@ -185,7 +190,82 @@
     return out.join('\n');
   }
 
+  /* ---------- a versão atual de um capítulo ---------- */
+
+  const NOTA = /resumo|sugest|esbo[cç]o|an[áa]lise|o que aconteceu|^notas|cena n[ãa]o inclu|leitura comentada|^confer[êe]ncia|^pente fino/i;
+  const COPIA = /\s*\(vers[ãa]o do (?:computador|cofre)[^)]*\)/i;
+  const MARCA = /\brodada\s*0*(\d+)|(?:^|[\s(])v(\d+(?:\.\d+)*)/i;
+  const EMPATE = 2 * 60 * 1000;
+
+  // "Capítulo 03 — rodada 94 (marcado em mel).md" → a obra (o que vem antes da rodada) e a versão.
+  function lerNome(nome) {
+    const n = String(nome).split(/[\\/]/).pop().replace(/\.md$/i, '');
+    const semCopia = n.replace(COPIA, '');
+    const m = MARCA.exec(semCopia);
+    const obra = (m ? semCopia.slice(0, m.index) : semCopia)
+      .replace(/^Cap[íi]tulo\s+[\w-]+/i, '').replace(/^[\s\-–—(]+|[\s\-–—(]+$/g, '').toLowerCase();
+    return {
+      obra,
+      copia: semCopia !== n,
+      nota: NOTA.test(n),
+      marcado: /marcado/i.test(n),
+      versao: !m ? null : m[1] ? [1, Number(m[1])] : [0, ...m[2].split('.').map(Number)],
+    };
+  }
+  function compararVersoes(a, b) {
+    if (!a || !b) return (a ? 1 : 0) - (b ? 1 : 0);
+    for (let i = 0; i < Math.max(a.length, b.length); i++) {
+      const d = (a[i] || 0) - (b[i] || 0);
+      if (d) return d;
+    }
+    return 0;
+  }
+
+  // Separa os arquivos de um capítulo: os textos atuais (um por obra), as notas e as
+  // versões anteriores. Vale a rodada mais alta; se a mesma rodada tem dois arquivos
+  // (limpo e marcado), vale o editado por último e, sem diferença, o marcado.
+  // quando(nome) devolve a hora da última edição, em milissegundos (0 se não se sabe).
+  function separarVersoes(nomes, quando = () => 0) {
+    const obras = new Map();
+    const notas = [];
+    const anteriores = [];
+    for (const nome of nomes) {
+      const l = lerNome(nome);
+      if (l.copia) { anteriores.push(nome); continue; }
+      if (l.nota) { notas.push(nome); continue; }
+      if (!obras.has(l.obra)) obras.set(l.obra, []);
+      obras.get(l.obra).push({ nome, ...l });
+    }
+    const textos = [];
+    const empatados = [];
+    for (const lista of obras.values()) {
+      if (!lista.some((x) => x.versao)) { textos.push(...lista.map((x) => x.nome)); continue; }
+      const maior = lista.reduce((m, x) => (compararVersoes(x.versao, m) > 0 ? x.versao : m), null);
+      const topo = lista.filter((x) => compararVersoes(x.versao, maior) === 0);
+      if (topo.length > 1) empatados.push(...topo.map((x) => x.nome));
+      const atual = topo.reduce((a, b) => {
+        const d = (quando(b.nome) || 0) - (quando(a.nome) || 0);
+        if (Math.abs(d) > EMPATE) return d > 0 ? b : a;
+        return b.marcado && !a.marcado ? b : a;
+      });
+      textos.push(atual.nome);
+      anteriores.push(...lista.filter((x) => x !== atual).map((x) => x.nome));
+    }
+    return { textos, notas, anteriores, empatados };
+  }
+
+  // O texto que hoje vale no lugar deste (ele mesmo, se já é o atual; null se não há um só).
+  function versaoAtual(nome, nomes, quando) {
+    const { textos, anteriores } = separarVersoes(nomes, quando);
+    if (!anteriores.includes(nome)) return nome;
+    const obra = lerNome(nome).obra;
+    const iguais = textos.filter((n) => lerNome(n).obra === obra);
+    return iguais.length === 1 ? iguais[0] : null;
+  }
+
   const api = {
+    separarVersoes,
+    versaoAtual,
     parse: parseExato,
     serialize: serializeExato,
     contarPalavras,

@@ -11,7 +11,7 @@
 
 const $ = (id) => document.getElementById(id);
 const M = Manuscrito;
-const VERSAO = '1.6.0';
+const VERSAO = '1.16.0';
 const CHAVE_ACESSO = 'tear.bolso.acesso';
 const CHAVE_PREF = 'tear.bolso.pref';
 const CHAVE_LUGAR = 'tear.bolso.lugar';
@@ -50,6 +50,7 @@ const st = {
   cofre: null,
   arvore: new Map(),   // caminho → sha
   ultimaArvore: null,
+  datas: new Map(),    // caminho → { sha, quando }: última edição, só onde há dúvida entre dois arquivos
   aba: 'capitulos',
   abertos: new Set(),  // capítulos com a lista de arquivos aberta
   arq: null,           // { rel, sha, texto, cap }
@@ -97,17 +98,33 @@ async function atualizarArvore() {
     const a = await st.cofre.arvore();
     st.arvore = a.arquivos;
     st.ultimaArvore = new Date();
-    await Banco.put('meta', 'arvore', { quando: st.ultimaArvore.toISOString(), itens: [...a.arquivos] });
+    await atualizarDatas();
+    await Banco.put('meta', 'arvore', { quando: st.ultimaArvore.toISOString(), itens: [...a.arquivos], datas: [...st.datas] });
     fio('bom', 'atado ao cofre');
     return true;
   } catch (e) {
     const g = await Banco.get('meta', 'arvore');
-    if (g && !st.arvore.size) { st.arvore = new Map(g.itens); st.ultimaArvore = new Date(g.quando); }
+    if (g && !st.arvore.size) { st.arvore = new Map(g.itens); st.datas = new Map(g.datas || []); st.ultimaArvore = new Date(g.quando); }
     if (semRede(e)) fio('espera', 'sem rede · a ler o que está salvo no celular');
     else fio('ruim', e.message);
     if (e.status === 401) aviso('A chave não abriu o cofre', 'Ela pode ter expirado. Em Ajustes, toque em "Trocar a chave".');
     return false;
   }
+}
+
+// Quando a mesma rodada tem dois arquivos (limpo e marcado), pergunta ao cofre
+// qual foi editado por último. Só volta a perguntar se o arquivo mudou.
+async function atualizarDatas() {
+  if (!st.datas.size) { const g = await Banco.get('meta', 'arvore'); if (g && g.datas) st.datas = new Map(g.datas); }
+  await Promise.all(capitulos().flatMap((c) => c.empatados).map(async (rel) => {
+    const sha = st.arvore.get(rel);
+    const d = st.datas.get(rel);
+    if (d && d.sha === sha) return;
+    try {
+      const [h] = await st.cofre.historico(rel, 1);
+      if (h && h.quando) st.datas.set(rel, { sha, quando: Date.parse(h.quando) });
+    } catch { /* fica a regra do marcado */ }
+  }));
 }
 
 async function lerArquivo(rel) {
@@ -129,8 +146,13 @@ async function trazerTudo() {
   if (trazendo || !navigator.onLine) return;
   trazendo = true;
   try {
-    for (const [rel, sha] of st.arvore) {
-      if (!/\.md$/i.test(rel)) continue;
+    // Primeiro os textos atuais; as versões anteriores só vêm se ela as abrir.
+    const caps = capitulos();
+    const anteriores = new Set(caps.flatMap((c) => c.anteriores));
+    const atuais = new Set(caps.flatMap((c) => c.textos));
+    const fila = [...st.arvore].filter(([rel]) => /\.md$/i.test(rel) && !anteriores.has(rel) && !/\/_/.test(rel))
+      .sort((a, b) => atuais.has(b[0]) - atuais.has(a[0]));
+    for (const [rel, sha] of fila) {
       const c = await Banco.get('arquivos', rel);
       if (c && c.sha === sha) continue;
       if (await Banco.get('pendentes', rel)) continue;
@@ -212,6 +234,7 @@ async function concluir(p, sha, texto) {
   const rel = p.rel;
   await Banco.put('arquivos', rel, { rel, sha, texto });
   st.arvore.set(rel, sha);
+  st.datas.set(rel, { sha, quando: p.quando });
   const agora = await Banco.get('pendentes', rel);
   if (agora && agora.quando !== p.quando) {
     // Escreveu-se mais enquanto enviava: a nova edição passa a partir do que foi gravado.
@@ -294,7 +317,7 @@ const rolagens = () => [$('folha'), $('leitura'), $('texto-cena'), $('texto-simp
 function guardarLugar() {
   try {
     if (!st.arq || (telaAtual !== 'tela-cena' && telaAtual !== 'tela-arquivo')) { localStorage.removeItem(CHAVE_LUGAR); return; }
-    const l = { rel: st.arq.rel, sha: st.arq.sha, cena: null, quando: Date.now(), rolagem: rolagens().map((e) => (e ? e.scrollTop : 0)) };
+    const l = { rel: st.arq.rel, sha: st.arq.sha, anterior: !!st.arq.anterior, cena: null, quando: Date.now(), rolagem: rolagens().map((e) => (e ? e.scrollTop : 0)) };
     if (telaAtual === 'tela-cena' && !st.lendoTudo) {
       if (st.cena !== -1 && !st.arq.cap.cenas[st.cena]) return;
       l.cena = st.cena;
@@ -310,12 +333,20 @@ async function voltarAoLugar() {
   let l = null;
   try { l = JSON.parse(localStorage.getItem(CHAVE_LUGAR) || 'null'); } catch { /* nada */ }
   if (!l || !l.rel || Date.now() - (l.quando || 0) > 14 * 864e5) return false;
+  // Estava num texto que entretanto ganhou uma rodada nova: volta na nova, na mesma cena.
+  if (!l.anterior && !(await Banco.get('pendentes', l.rel))) {
+    const nova = versaoAtualDe(l.rel);
+    if (nova && nova !== l.rel) {
+      if (await abrirArquivo(nova)) { avisarNova(nova); irParaTitulo(tituloGuardado(l)); return true; }
+      return false;
+    }
+  }
   let r;
   try { r = await lerArquivo(l.rel); } catch { return false; }
   let texto = r.texto;
   // o que ela escreveu nos últimos instantes, se o celular fechou antes de guardar
   if (l.texto && l.texto !== r.texto && l.sha === r.sha) { texto = l.texto; await guardarNoCelular(l.rel, texto); }
-  st.arq = { rel: l.rel, sha: r.sha, texto, cap: M.parse(texto) };
+  st.arq = { rel: l.rel, sha: r.sha, texto, cap: M.parse(texto), anterior: !!l.anterior };
   history.pushState({ id: 'tela-arquivo' }, '');
   desenharArquivo();
   mostrar('tela-arquivo');
@@ -381,7 +412,25 @@ function capitulos() {
     if (!pastas.has(p[1])) pastas.set(p[1], []);
     pastas.get(p[1]).push(rel);
   }
-  return [...pastas].sort((a, b) => ordenar(a[0], b[0])).map(([pasta, arquivos]) => ({ pasta, arquivos: arquivos.sort(ordenar), ...partesDoCapitulo(pasta) }));
+  return [...pastas].sort((a, b) => ordenar(a[0], b[0])).map(([pasta, arquivos]) => ({ pasta, ...M.separarVersoes(arquivos.sort(ordenar), quandoEditado), ...partesDoCapitulo(pasta) }));
+}
+const quandoEditado = (rel) => (st.datas.get(rel) || {}).quando || 0;
+const capituloDe = (rel) => capitulos().find((c) => rel.startsWith('Capítulos/' + c.pasta + '/')) || null;
+
+// O texto que hoje vale no lugar deste (null se não for de um capítulo).
+function versaoAtualDe(rel) {
+  const c = capituloDe(rel);
+  return c ? M.versaoAtual(rel, [...c.textos, ...c.notas, ...c.anteriores], quandoEditado) : null;
+}
+function avisarNova(rel) { aviso('Abri a versão mais nova', nomeDe(rel), 5000); }
+function irParaTitulo(titulo) {
+  const i = titulo ? st.arq.cap.cenas.findIndex((c) => c.titulo === titulo) : -1;
+  if (i >= 0) irCena(i);
+}
+function tituloGuardado(l) {
+  if (!l.texto || !(l.cena >= 0)) return null;
+  const c = M.parse(l.texto).cenas[l.cena];
+  return c ? c.titulo : null;
 }
 
 // O título de uma nota: o primeiro "# " do texto, se já estiver no celular; senão o nome do arquivo.
@@ -404,12 +453,14 @@ async function desenharLivro() {
     frag.append(el('div', { class: 'vazio-lista' }, NO(), st.ultimaArvore ? 'O cofre ainda está vazio. Ligue o cofre no Tear do computador para o livro chegar aqui.' : 'A abrir o cofre…'));
   } else if (st.aba === 'capitulos') {
     for (const c of capitulos()) {
-      const pal = (await Promise.all(c.arquivos.map(palavrasDe))).filter((n) => n !== null);
+      // Um texto só: o toque abre direto nele. As notas e as versões anteriores ficam dentro do capítulo.
+      const lista = c.textos.length ? c.textos : [...c.notas, ...c.anteriores];
+      const pal = (await Promise.all(lista.map(palavrasDe))).filter((n) => n !== null);
       const total = pal.reduce((s, n) => s + n, 0);
-      const sub = [c.arquivos.length > 1 ? `${c.arquivos.length} arquivos` : null, pal.length ? palavras(total) : null].filter(Boolean).join(' · ');
+      const sub = [lista.length > 1 ? `${lista.length} arquivos` : null, pal.length ? palavras(total) : null].filter(Boolean).join(' · ');
       const rel = 'Capítulos/' + c.pasta;
       const botao = el('button', { class: 'meada', 'data-rel': rel, onclick: () => {
-        if (c.arquivos.length === 1) abrirArquivo(c.arquivos[0]);
+        if (lista.length === 1) abrirArquivo(lista[0]);
         else { st.abertos.has(c.pasta) ? st.abertos.delete(c.pasta) : st.abertos.add(c.pasta); desenharLivro(); }
       } },
       el('span', { class: 'num' }, c.num),
@@ -417,7 +468,7 @@ async function desenharLivro() {
       SETA());
       frag.append(botao);
       if (st.abertos.has(c.pasta)) {
-        for (const a of c.arquivos) {
+        for (const a of c.textos.length ? [...c.textos, ...c.notas] : lista) {
           const n = await palavrasDe(a);
           frag.append(el('button', { class: 'cena-item', 'data-rel': a, onclick: () => abrirArquivo(a) },
             el('span', { class: 'num' }, '❧'),
@@ -463,14 +514,33 @@ function temAbertura(cap) {
   return cap.preambulo.replace(/^---[\s\S]*?\n---\s*/, '').replace(/^# .*$/m, '').trim() !== '';
 }
 
+function ehAnterior(rel) { const c = capituloDe(rel); return !!c && c.anteriores.includes(rel); }
+
 async function abrirArquivo(rel) {
   try {
     const r = await lerArquivo(rel);
-    st.arq = { rel, sha: r.sha, texto: r.texto, cap: M.parse(r.texto) };
+    st.arq = { rel, sha: r.sha, texto: r.texto, cap: M.parse(r.texto), anterior: ehAnterior(rel) };
     ir('tela-arquivo', desenharArquivo);
     $('arquivo-corpo').scrollTop = 0;
+    return true;
   } catch (e) {
     aviso('Não consegui abrir', semRede(e) ? 'Este capítulo ainda não foi salvo no celular e não há rede.' : e.message);
+    return false;
+  }
+}
+
+// Passa a outro arquivo do mesmo capítulo sem empilhar mais uma tela.
+async function trocarArquivo(rel) {
+  try {
+    const r = await lerArquivo(rel);
+    st.arq = { rel, sha: r.sha, texto: r.texto, cap: M.parse(r.texto), anterior: ehAnterior(rel) };
+    desenharArquivo();
+    $('arquivo-corpo').scrollTop = 0;
+    guardarLugar();
+    return true;
+  } catch (e) {
+    aviso('Não consegui abrir', semRede(e) ? 'Esta versão ainda não foi salva no celular e não há rede.' : e.message);
+    return false;
   }
 }
 
@@ -483,11 +553,27 @@ function desenharArquivo() {
   const item = (i, num, titulo, texto) => el('button', { class: 'cena-item', onclick: () => irCena(i) },
     el('span', { class: 'num' }, num),
     el('span', { class: 'meio' }, el('div', { class: 'tit' }, titulo), el('div', { class: 'trecho' }, limpo(texto).slice(0, 180) || '— vazia —'), el('div', { class: 'pal' }, palavras(M.contarPalavras(texto)))));
+  const c = capituloDe(rel);
+  const varias = c && [...c.textos, ...c.notas, ...c.anteriores].length > 1;
+  if (varias) frag.append(el('div', { class: 'qual-versao' }, nomeDe(rel)));
+  const nova = st.arq.anterior ? versaoAtualDe(rel) : null;
+  if (nova && nova !== rel) frag.append(el('button', { class: 'versao-antiga', onclick: () => trocarArquivo(nova) }, 'Esta é uma versão anterior.', el('b', {}, 'Abrir a mais nova')));
   if (temAbertura(cap)) frag.append(item(-1, '✦', cap.cenas.length ? 'Abertura' : 'Texto', cap.preambulo.replace(/^# .*$/m, '')));
   cap.cenas.forEach((c, i) => frag.append(item(i, M.romano(i + 1), c.titulo || 'Sem título', c.texto)));
   const total = cap.cenas.reduce((s, c) => s + M.contarPalavras(c.texto), 0) + (cap.cenas.length ? 0 : M.contarPalavras(cap.preambulo));
   frag.append(el('div', { class: 'total-capitulo' }, `${cap.cenas.length} ${cap.cenas.length === 1 ? 'cena' : 'cenas'} · ${palavras(total)}`));
   frag.append(el('button', { class: 'btn-nova-cena', onclick: novaCena }, '+ nova cena'));
+  if (varias) {
+    const grupo = (titulo, lista) => {
+      const outros = lista.filter((r) => r !== rel);
+      if (!outros.length) return;
+      frag.append(el('details', { class: 'outros-arquivos' }, el('summary', {}, `${titulo} · ${outros.length}`),
+        outros.map((r) => el('button', { class: 'cena-item', 'data-rel': r, onclick: () => trocarArquivo(r) }, el('span', { class: 'num' }, '❧'), el('span', { class: 'meio' }, el('div', { class: 'tit' }, nomeDe(r)))))));
+    };
+    grupo('Outros textos', c.textos);
+    grupo('Notas do capítulo', c.notas);
+    grupo('Versões anteriores', [...c.anteriores].reverse());
+  }
   $('arquivo-corpo').replaceChildren(frag);
 }
 
@@ -1088,8 +1174,27 @@ async function aoVoltar() {
   trazerTudo();
 }
 
+// Se nasceu uma rodada nova do texto aberto, passa para ela, na mesma cena. Nunca o faz
+// com texto por enviar, nem se ela abriu uma versão anterior de propósito.
+async function passarParaNova() {
+  if (st.arq.anterior || (telaAtual !== 'tela-cena' && telaAtual !== 'tela-arquivo')) return false;
+  await gravarAgora();
+  const rel = st.arq.rel;
+  const nova = versaoAtualDe(rel);
+  if (!nova || nova === rel || await Banco.get('pendentes', rel)) return false;
+  const naCena = telaAtual === 'tela-cena' && !st.lendoTudo;
+  const titulo = naCena && st.cena >= 0 ? st.arq.cap.cenas[st.cena].titulo : null;
+  if (!(await trocarArquivo(nova))) return false;
+  const i = titulo ? st.arq.cap.cenas.findIndex((c) => c.titulo === titulo) : -1;
+  if (i >= 0) { abrirCena(i); guardarLugar(); }
+  else if (telaAtual === 'tela-cena') history.back();
+  avisarNova(nova);
+  return true;
+}
+
 // Se o computador mudou o capítulo aberto, traz a mudança sem tirar a Alexia da cena.
 async function conferirAberto(antes) {
+  if (await passarParaNova()) return;
   const agora = st.arvore.get(st.arq.rel);
   const pend = await Banco.get('pendentes', st.arq.rel);
   if (agora && agora !== antes && !pend && agora !== st.arq.sha) {

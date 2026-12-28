@@ -227,3 +227,10 @@ textarea { background: #0c0a0fcc; border: 1px solid var(--linha); border-radius:
 .gaveta-pincel .chip.ativo { border-color: var(--purpura); background: #2a1f3a; }
 .gaveta-pincel .chip u.onda { text-decoration: underline wavy #d9534f; }
 .gaveta-pincel .chip u.ponto { text-decoration: underline dotted #5b9bd5; text-decoration-thickness: 2px; }
+
+/* ---------- qual versão do capítulo está aberta ---------- */
+.qual-versao { padding: 4px 12px 8px; font-family: var(--f-mono); font-size: 11px; color: var(--cinza); }
+.versao-antiga { display: block; width: 100%; margin: 0 0 10px; padding: 12px; text-align: left; background: #cfa64e14; border: 1px solid #cfa64e66; border-radius: 8px; font-family: var(--f-livro); font-size: 16px; }
+.versao-antiga b { display: block; margin-top: 2px; color: var(--ouro); font-weight: 400; }
+.outros-arquivos { margin-top: 18px; border-top: 1px solid var(--linha); }
+.outros-arquivos summary { padding: 14px 12px; font-family: var(--f-livro); font-size: 16px; color: var(--cinza); cursor: pointer; }
